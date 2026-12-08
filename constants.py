@@ -135,13 +135,6 @@ HYPERPARAMETER_GRID_LM = {
     "selection": ["cyclic"],  # Update coefficients sequentially
 }
 
-HYPERPARAMETER_GRID_SVM = {
-    "kernel": ["rbf"],  # Nonlinear radial-basis-function kernel
-    "C": [0.3, 3.0, 30.0],  # Penalty for prediction errors
-    "gamma": [0.03, 0.10],  # Locality of each training sample's influence
-    "epsilon": [0.05, 0.15],  # Width of the error-insensitive regression tube
-}
-
 HYPERPARAMETER_GRID_RF = {
     "n_estimators": [100, 250],  # Number of trees
     "max_depth": [None, 10, 20, 30],  # Maximum depth of each tree

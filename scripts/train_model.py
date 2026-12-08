@@ -39,7 +39,6 @@ from constants import (
     FILE_PERFORMANCE_TEST_CSV,
     FILE_PERFORMANCE_TRAIN_CSV,
     HYPERPARAMETER_GRID_LM,
-    HYPERPARAMETER_GRID_SVM,
     HYPERPARAMETER_GRID_RF,
     HYPERPARAMETER_GRID_XGB,
 )
@@ -69,9 +68,6 @@ def get_hyperparameter_grid(model_type):
     if model_type == "lm":
         hyperparameter_grid = HYPERPARAMETER_GRID_LM
 
-    elif model_type == "svm":
-        hyperparameter_grid = HYPERPARAMETER_GRID_SVM
-
     elif model_type == "rf":
         hyperparameter_grid = HYPERPARAMETER_GRID_RF
 
@@ -87,11 +83,6 @@ def get_model_instance(model_type, seed):
         from sklearn.linear_model import ElasticNet
 
         model = ElasticNet(random_state=seed)
-
-    elif model_type == "svm":
-        from thundersvm import SVR
-
-        model = SVR()
 
     elif model_type == "rf":
         from sklearn.ensemble import RandomForestRegressor
@@ -244,7 +235,7 @@ def train(
 
     print("Getting model instance...")
     base_model = get_model_instance(model_type, SEED)
-    needs_scaling = model_type in {"lm", "svm"}
+    needs_scaling = model_type in {"lm"}
     pipeline = Pipeline(
         [("scale", StandardScaler() if needs_scaling else "passthrough"), ("model", base_model)]
     )
@@ -262,30 +253,6 @@ def train(
     cv_results = cv_results.sort_values("rmse", ascending=False).reset_index(drop=True)
     cv_results.to_csv(f"{dir_output}/{file_cv_results}", index=False)
     print(cv_results)
-
-    if model_type == "svm":
-        evaluate_model(
-            model=model,
-            X=X_train,
-            y=y_train,
-            set_name="Training",
-            dir_output=dir_output,
-            filename_csv=file_performance_train_csv,
-            filename_plot=None,
-            plot=False,
-            save=True,
-        )
-        evaluate_model(
-            model=model,
-            X=X_test,
-            y=y_test,
-            set_name="Test",
-            dir_output=dir_output,
-            filename_csv=file_performance_test_csv,
-            filename_plot=None,
-            plot=False,
-            save=True,
-        )
 
     with open(f"{dir_output}/{file_model_and_data}", "wb") as handle:
         pickle.dump([data_train, data_test, model], handle, protocol=pickle.HIGHEST_PROTOCOL)
