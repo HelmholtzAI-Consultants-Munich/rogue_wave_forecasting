@@ -26,22 +26,10 @@ sys.path.append(str(DIR_ROOT / "scripts"))
 
 import utils
 
-from constants import (
-    COLUMN_TARGET,
-    COLUMN_FEATURES,
-    COLUMN_FOLD,
-    PURGE_GAP,
-    NUM_CV,
-    DIR_RESULTS,
-    FILE_DATA_PROCESSED,
-    FILE_CV_RESULTS,
-    FILE_MODEL_AND_DATA,
-    FILE_PERFORMANCE_TEST_CSV,
-    FILE_PERFORMANCE_TRAIN_CSV,
-    HYPERPARAMETER_GRID_LM,
-    HYPERPARAMETER_GRID_RF,
-    HYPERPARAMETER_GRID_XGB,
-)
+import constants as const
+
+# Constants that exist once per dataset carry a suffix in constants.py and are read as
+# getattr(const, f"<NAME>{suffix}") from the --suffix given for the run.
 
 SEED = 42
 
@@ -55,24 +43,27 @@ def argument_parser():
     parser.add_argument("--model_type", type=str, help="Type of model to train")
     parser.add_argument("--cv_type", type=str, help="Type of cross-validation")
     parser.add_argument("--n_jobs", type=int, default=1, help="Number of parallel jobs")
+    parser.add_argument(
+        "--suffix",
+        type=str,
+        required=True,
+        help="Dataset suffix of the constants to use, e.g. _2011_2016 or _2012",
+    )
 
     args = parser.parse_args()
-    model_type = args.model_type
-    cv_type = args.cv_type
-    n_jobs = args.n_jobs
 
-    return model_type, cv_type, n_jobs
+    return args.model_type, args.cv_type, args.n_jobs, args.suffix
 
 
 def get_hyperparameter_grid(model_type):
     if model_type == "lm":
-        hyperparameter_grid = HYPERPARAMETER_GRID_LM
+        hyperparameter_grid = const.HYPERPARAMETER_GRID_LM
 
     elif model_type == "rf":
-        hyperparameter_grid = HYPERPARAMETER_GRID_RF
+        hyperparameter_grid = const.HYPERPARAMETER_GRID_RF
 
     elif model_type == "xgb":
-        hyperparameter_grid = HYPERPARAMETER_GRID_XGB
+        hyperparameter_grid = const.HYPERPARAMETER_GRID_XGB
     else:
         raise ValueError(f"Unknown model type: {model_type}")
     return hyperparameter_grid
@@ -112,7 +103,7 @@ def load_data(file_data, column_target, column_features, column_fold):
     return data_train, data_test, X_train, y_train, X_test, y_test, cv_groups
 
 
-def run_CV(model, hyperparameter_grid, cv_type, num_cv, X, y, groups, n_jobs, verbose=0):
+def run_CV(model, hyperparameter_grid, cv_type, num_cv, X, y, groups, n_jobs, purge_gap, verbose=0):
 
     scoring = {"rmse": "neg_root_mean_squared_error", "mae": "neg_mean_absolute_error", "r2": "r2"}
 
@@ -127,7 +118,7 @@ def run_CV(model, hyperparameter_grid, cv_type, num_cv, X, y, groups, n_jobs, ve
     elif cv_type == "time_series":
         skf = list(
             TimeSeriesSplit(
-                n_splits=num_cv, test_size=len(X) // 10, gap=PURGE_GAP, max_train_size=None
+                n_splits=num_cv, test_size=len(X) // 10, gap=purge_gap, max_train_size=None
             ).split(X, y)
         )
 
@@ -163,7 +154,7 @@ def run_CV(model, hyperparameter_grid, cv_type, num_cv, X, y, groups, n_jobs, ve
     return model, cv_results
 
 
-def evaluate_model(model, X, y, set_name, dir_output, filename_plot, filename_csv, plot=True, save=False):
+def evaluate_model(model, X, y, set_name, dir_output=None, filename_plot=None, filename_csv=None, plot=True, save=False):
     print(f"Evaluate on {set_name} Set")
 
     y_pred = model.predict(X)
@@ -208,11 +199,10 @@ def train(
     column_fold,
     cv_type,
     num_cv,
+    purge_gap,
     file_data,
     file_model_and_data,
     file_cv_results,
-    file_performance_train_csv,
-    file_performance_test_csv,
     dir_output,
     n_jobs,
 ):
@@ -244,7 +234,16 @@ def train(
     print("Tuning hyperparameters with cross-validation...")
     start = time.time()
     model, cv_results = run_CV(
-        pipeline, hyperparameter_grid, cv_type, num_cv, X_train, y_train, cv_groups, n_jobs, verbose=2
+        pipeline,
+        hyperparameter_grid,
+        cv_type,
+        num_cv,
+        X_train,
+        y_train,
+        cv_groups,
+        n_jobs,
+        purge_gap,
+        verbose=2,
     )
     end = time.time()
     print(f"Model training took {end - start:.2f} seconds")
@@ -266,10 +265,6 @@ def load_data_and_model(
     file_data_model,
     column_target,
     column_features,
-    file_performance_train_plot=None,
-    file_performance_train_csv=None,
-    file_performance_test_plot=None,
-    file_performance_test_csv=None,
     dir_output=None,
     output=True,
 ):
@@ -293,8 +288,6 @@ def load_data_and_model(
             y=y_train,
             set_name="Training",
             dir_output=dir_output,
-            filename_plot=file_performance_train_plot,
-            filename_csv=file_performance_train_csv,
             plot=True,
             save=False,
         )
@@ -304,8 +297,6 @@ def load_data_and_model(
             y=y_test,
             set_name="Test",
             dir_output=dir_output,
-            filename_plot=file_performance_test_plot,
-            filename_csv=file_performance_test_csv,
             plot=True,
             save=False,
         )
@@ -314,23 +305,23 @@ def load_data_and_model(
 
 
 def main():
-    model_type, cv_type, n_jobs = argument_parser()
+    model_type, cv_type, n_jobs, suffix = argument_parser()
 
-    dir_output = f"{DIR_RESULTS}/{model_type}_{cv_type}"
+    dataset = getattr(const, f"DATASET{suffix}")
+    dir_output = f"{const.DIR_RESULTS}/{dataset}/{model_type}_{cv_type}"
     os.makedirs(dir_output, exist_ok=True)
 
     train(
         model_type=model_type,
-        column_target=COLUMN_TARGET,
-        column_features=COLUMN_FEATURES,
-        column_fold=COLUMN_FOLD,
+        column_target=getattr(const, f"COLUMN_TARGET{suffix}"),
+        column_features=getattr(const, f"COLUMN_FEATURES{suffix}"),
+        purge_gap=getattr(const, f"PURGE_GAP{suffix}"),
+        file_data=getattr(const, f"FILE_DATA_PROCESSED{suffix}"),
+        column_fold=const.COLUMN_FOLD,
         cv_type=cv_type,
-        num_cv=NUM_CV,
-        file_data=FILE_DATA_PROCESSED,
-        file_model_and_data=FILE_MODEL_AND_DATA,
-        file_cv_results=FILE_CV_RESULTS,
-        file_performance_train_csv=FILE_PERFORMANCE_TRAIN_CSV,
-        file_performance_test_csv=FILE_PERFORMANCE_TEST_CSV,
+        num_cv=const.NUM_CV,
+        file_model_and_data=const.FILE_MODEL_AND_DATA,
+        file_cv_results=const.FILE_CV_RESULTS,
         dir_output=dir_output,
         n_jobs=n_jobs,
     )

@@ -12,7 +12,7 @@
 export PATH="$HOME/.local/bin:$PATH"
 export UV_LINK_MODE=copy
 
-# train_model.py resolves ../data and ../results, so run from scripts/
+# train_regression_model.py resolves ../data and ../results, so run from scripts/
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 
 echo "Using uv:"
@@ -21,12 +21,14 @@ echo "Using Python:"
 uv run --project .. --no-sync python -V
 
 # --no-sync: use the .venv built on the login node, never hit the network here
-uv run --project .. python -u train_model.py  \
+uv run --project .. python -u train_regression_model.py  \
     --model_type xgb  \
     --cv_type grouped \
-    --n_jobs 50
+    --n_jobs 50 \
+    --suffix _2011_2016
 
-uv run --project .. python -u train_model.py  \
+uv run --project .. python -u train_regression_model.py  \
     --model_type xgb  \
     --cv_type time_series \
-    --n_jobs 50
+    --n_jobs 50 \
+    --suffix _2011_2016

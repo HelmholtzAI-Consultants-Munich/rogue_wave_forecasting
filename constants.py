@@ -12,32 +12,31 @@ DIR_DATA = DIR_ROOT / "data"
 DIR_RESULTS = DIR_ROOT / "results"
 
 # --- dataset December 2012
-# FILE_DATA_RAW = DIR_DATA / "abin_wave_wind_2012.csv"
+DATASET_2012 = "abin_wave_wind_2012"  # results/<dataset>/ subfolder
+FILE_DATA_RAW_2012 = DIR_DATA / "abin_wave_wind_2012.csv"
 # ---
 
 # --- dataset 2011-2016
-FILE_DATA_RAW_SPECTRA = DIR_DATA / "abin_wave_2011_2016.csv"
+DATASET_2011_2016 = "abin_wave_2011_2016"  # results/<dataset>/ subfolder
+FILE_DATA_RAW_2011_2016 = DIR_DATA / "abin_wave_2011_2016.csv"
 # ---
 
-FILE_DATA_PROCESSED = DIR_DATA / "data_train_test_abin_wave_2011_2016.pickle"
+FILE_DATA_PROCESSED_2012 = DIR_DATA / "data_train_test_abin_wave_wind_2012.pickle"
+FILE_DATA_PROCESSED_2011_2016 = DIR_DATA / "data_train_test_abin_wave_2011_2016.pickle"
 FILE_CV_RESULTS = "cv_results.csv"
 FILE_MODEL_AND_DATA = "model_and_data.pkl"
-FILE_PERFORMANCE_TRAIN_PLOT = "performance_train.png"
-FILE_PERFORMANCE_TRAIN_CSV = "performance_train.csv"
-FILE_PERFORMANCE_TEST_PLOT = "performance_test.png"
-FILE_PERFORMANCE_TEST_CSV = "performance_test.csv"
 FILE_SHAP_TRAIN = "shap_train.pkl"
 FILE_SHAP_TEST = "shap_test.pkl"
 
 # Data processing
 
 # --- dataset December 2012
-# COLUMN_TARGET = "AI_10min"  # Abnormality Index (AbnI) = H_max / H_s over the following 10 minutes
+COLUMN_TARGET_2012 = "AI_10min"  # Abnormality Index (AbnI) = H_max / H_s over the following 10 minutes
 # ---
 
 # --- dataset 2011-2016
-COLUMN_TARGET = "target_abnormality_index"  # Abnormality Index (AbnI) = H_max / H_s
-COLUMN_TIME = "predictor_start"  # start of the 30-minute predictor window
+COLUMN_TARGET_2011_2016 = "target_abnormality_index"  # Abnormality Index (AbnI) = H_max / H_s
+COLUMN_TIME_2011_2016 = "predictor_start"  # start of the 30-minute predictor window
 # ---
 
 ROGUE_WAVE_THRESHOLD = 2.0  # rogue-wave definition, Haver & Andersen (2000)
@@ -45,32 +44,32 @@ WAVE_CUTOFF = 2.7  # cutoff for AbnI, used to filter out physically non-meaningf
 
 # --- dataset December 2012
 # The 17 metocean features used for modelling
-# COLUMN_FEATURES = [
-#     "H_s",
-#     "lambda_40",
-#     "lambda_30",
-#     "L_deep",
-#     "s",
-#     "mu",
-#     "kh",
-#     "T_p",
-#     "nu",
-#     "Q_p",
-#     "BFI",
-#     "r",
-#     "v_wind",
-#     "v_gust",
-#     "T_air",
-#     "p",
-#     "Delta_p_1h",
-# ]
+COLUMN_FEATURES_2012 = [
+    "H_s",
+    "lambda_40",
+    "lambda_30",
+    "L_deep",
+    "s",
+    "mu",
+    "kh",
+    "T_p",
+    "nu",
+    "Q_p",
+    "BFI",
+    "r",
+    "v_wind",
+    "v_gust",
+    "T_air",
+    "p",
+    "Delta_p_1h",
+]
 # ---
 
 
 # --- dataset 2011-2016
 # Wave-only predictors. Meteorological variables (wind, pressure) are not yet
 # available for the full 2011-2016 period and are therefore excluded.
-COLUMN_FEATURES = [
+COLUMN_FEATURES_2011_2016 = [
     "input_hm0_m",
     "input_tm01_s",
     "input_tm02_s",
@@ -100,15 +99,15 @@ COLUMN_FOLD = "fold"
 TIME_SERIES_PLOT_SUBSAMPLE = 10_000  # subsample for the time series plot
 
 # --- dataset December 2012
-# ROLLING_WINDOW_SMALL = 100  # window size for the small rolling mean
-# ROLLING_WINDOW_MEDIUM = 500  # window size for the medium rolling mean
-# ROLLING_WINDOW_LARGE = 5000  # window size for the large rolling mean
+ROLLING_WINDOW_SMALL_2012 = 100  # window size for the small rolling mean
+ROLLING_WINDOW_MEDIUM_2012 = 500  # window size for the medium rolling mean
+ROLLING_WINDOW_LARGE_2012 = 5000  # window size for the large rolling mean
 # ---
 
 # --- dataset 2011-2016
-ROLLING_WINDOW_SMALL = 32  # ~1 day
-ROLLING_WINDOW_MEDIUM = 224  # ~1 week
-ROLLING_WINDOW_LARGE = 960  # ~1 month
+ROLLING_WINDOW_SMALL_2011_2016 = 32  # ~1 day
+ROLLING_WINDOW_MEDIUM_2011_2016 = 224  # ~1 week
+ROLLING_WINDOW_LARGE_2011_2016 = 960  # ~1 month
 # ---
 
 N_BLOCKS = 8  # coarse blocks of the record used to colour the embeddings
@@ -120,11 +119,11 @@ TEST_FRACTION = 0.20
 NUM_CV = 5
 
 # --- dataset December 2012
-# PURGE_GAP = 1_000
+PURGE_GAP_2012 = 1_000
 # ---
 
 # --- dataset 2011-2016
-PURGE_GAP = 0
+PURGE_GAP_2011_2016 = 0
 # ---
 
 HYPERPARAMETER_GRID_LM = {
