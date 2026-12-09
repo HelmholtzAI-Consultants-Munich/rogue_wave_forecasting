@@ -13,6 +13,8 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap, ListedColormap
 from matplotlib.patches import Patch
 
+from scipy.stats import spearmanr
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 ############################################################
 ##### Plotting Style
@@ -31,38 +33,100 @@ CMAP_SEQUENTIAL = LinearSegmentedColormap.from_list(
 
 ORDINAL_BLUE = ["#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#184f95", "#0d366b"]
 
-# Colour scheme used for plotting
+
+############################################################
+##### Colours
+############################################################
+
+# Data marks. Validated as a categorical palette over all pairs: worst CVD separation
+# dE 9.3 (deuteranopia, green vs. orange), worst normal-vision separation dE 19.2.
+C_ROLL = "#1f4e9c"  # primary series / rolling mean
+C_ROLL2 = "#e07b39"  # second series
+C_ROLL3 = "#1baf7a"  # third series
+C_ROGUE = "#c1121f"  # rogue waves, thresholds - reserved, never a plain series colour
+
+# Ink and unencoded data.
 C_INK = "#2b2b28"  # primary text
 C_INK_MUTED = "#6b6b66"  # secondary text, reference lines
-C_RAW = "0.72"  # individual waves
-C_ROLL = "#1f4e9c"  # rolling mean
-C_ROLL2 = "#e07b39"  # rolling mean
-C_ROLL3 = "#1baf7a"  # rolling mean
-C_ROGUE = "#c1121f"  # rogue waves / threshold
+C_RAW = "0.72"  # individual observations, no encoding
 
+# Background bands of the split plot. These sit *behind* the data, so they are
+# deliberately pale: a band that passed a 3:1 contrast check would overpower the series
+# drawn on top of it. They are validated as an ordinal ramp (monotone lightness, visible
+# steps, single hue), not as categorical marks.
 C_FOLD = [
     "#c7e9c0",  # Fold 1
-    "#74c476",  # Fold 2
-    "#41ab5d",  # Fold 3
-    "#238b45",  # Fold 4
-    "#005a32",  # Fold 5
+    "#9fd99b",  # Fold 2
+    "#74c476",  # Fold 3
+    "#41ab5d",  # Fold 4
+    "#238b45",  # Fold 5
 ]
-C_PURGE = "#cccccc"  # neutral, dark enough to be visible at hairline width
-C_TEST = "#064d69"  # warm tint: a different kind of block, not a later fold
+C_PURGE = "#e4e4e2"  # purge gap: neutral, lighter than every fold
+C_TEST = "#edb964"  # held-out test block: warm, so it is not read as a later fold
+
+
+############################################################
+##### Typography and figure geometry
+############################################################
+
+# One family for every figure. Matplotlib walks the list and takes the first one
+# installed, so figures look the same on macOS and fall back to the bundled DejaVu Sans
+# on the cluster.
+FONT_FAMILY = ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"]
+
+FONT_SIZE_SUPTITLE = 12  # figure titles
+FONT_SIZE_TITLE = 11  # axes titles
+FONT_SIZE_LABEL = 10  # axis labels
+FONT_SIZE_TICK = 9  # tick labels
+FONT_SIZE_LEGEND = 8  # legends
+FONT_SIZE_ANNOT = 7  # in-plot text, colourbar ticks, heatmap cells
+FONT_SIZE_DENSE = 6  # only where more than ~15 labels share one axis
+
+# Every figure is built from one height and one panel unit, so the output sizes stay in
+# a fixed set of ratios: 1.6:1 standard, 1:1 square, 3.2:1 wide, square panels in grids.
+FIG_HEIGHT = 4.0
+FIG_WIDTH = 6.4  # 1.6 : 1
+FIG_SINGLE = (FIG_WIDTH, FIG_HEIGHT)
+FIG_SQUARE = (FIG_WIDTH, FIG_WIDTH)
+FIG_WIDE = (2 * FIG_WIDTH, FIG_HEIGHT)
+FIG_PANEL = 2.6  # one square panel of a grid
+FIG_STRIP = 1.8  # one row of a stacked strip plot
 
 
 def set_plotting_style():
-    # Set the plotting style
+    """Single source of truth for fonts, sizes, colours and resolution.
+
+    Every plotting function calls this first and then sets no font sizes of its own, so
+    a change here reaches every figure in the project.
+    """
     sns.set_theme(style="whitegrid", context="notebook")
     plt.rcParams.update(
         {
+            "font.family": "sans-serif",
+            "font.sans-serif": FONT_FAMILY,
+            "mathtext.fontset": "dejavusans",
+            "font.size": FONT_SIZE_TICK,
+            "figure.titlesize": FONT_SIZE_SUPTITLE,
+            "axes.titlesize": FONT_SIZE_TITLE,
+            "axes.labelsize": FONT_SIZE_LABEL,
+            "xtick.labelsize": FONT_SIZE_TICK,
+            "ytick.labelsize": FONT_SIZE_TICK,
+            "legend.fontsize": FONT_SIZE_LEGEND,
+            "legend.title_fontsize": FONT_SIZE_LEGEND,
+            "figure.figsize": FIG_SINGLE,
             "figure.dpi": 150,
             "savefig.dpi": 500,
+            "savefig.bbox": "tight",
             "axes.grid": True,
             "grid.alpha": 0.3,
-            "axes.titlesize": 11,
-            "axes.labelsize": 10,
-            "legend.fontsize": 8,
+            "axes.titlepad": 6.0,
+            "axes.labelcolor": C_INK,
+            "axes.edgecolor": C_INK_MUTED,
+            "text.color": C_INK,
+            "xtick.color": C_INK_MUTED,
+            "ytick.color": C_INK_MUTED,
+            "lines.linewidth": 1.6,
+            "legend.frameon": False,
         }
     )
 
@@ -129,7 +193,7 @@ def plot_abni_series(
 
     rolling_mean = roll(abni, rolling_window)
 
-    fig, ax = plt.subplots(figsize=(15, 5))
+    fig, ax = plt.subplots(figsize=FIG_WIDE)
 
     ax.plot(
         wave_index[dec],
@@ -172,7 +236,6 @@ def plot_abni_series(
         va="center",
         ha="left",
         color=C_ROGUE,
-        fontsize=9,
     )
 
     ax.set_ylabel("AbnI  =  $H_{max}/H_s$  (next 10 min)")
@@ -196,7 +259,7 @@ def plot_rogue_wave_gaps(
 ):
     set_plotting_style()
 
-    fig, ax = plt.subplots(figsize=(7, 4))
+    fig, ax = plt.subplots(figsize=FIG_SINGLE)
 
     bins = np.logspace(np.log10(max(gaps.min(), 1e-3)), np.log10(gaps.max()), 35)
     ax.hist(gaps, bins=bins, color=C_ROLL, alpha=0.8, edgecolor="white")
@@ -231,7 +294,7 @@ def plot_abni_feature_relationship(
 
     step = max(1, len(wave_index) // 8000)
 
-    fig, axes = plt.subplots(len(panels), 1, figsize=(15, 2.1 * len(panels)), sharex=True)
+    fig, axes = plt.subplots(len(panels), 1, figsize=(FIG_WIDE[0], FIG_STRIP * len(panels)), sharex=True)
 
     for pos, (ax, (col, title, ylabel)) in enumerate(zip(axes, panels)):
         y = data[col].to_numpy()
@@ -263,7 +326,6 @@ def plot_abni_feature_relationship(
             transform=ax.transAxes,
             va="top",
             ha="left",
-            fontsize=9.5,
             fontweight="bold",
             color=C_ROLL,
             bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.75),
@@ -291,7 +353,7 @@ def plot_acf(acf, n_waves, dir_output, filename="acf"):
     short_max_lag = min(500, n_waves - 1)
     long_max_lag = min(10_000, n_waves - 1)
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 3.8))
+    fig, axes = plt.subplots(1, 2, figsize=FIG_WIDE)
 
     axes[0].plot(
         np.arange(short_max_lag + 1),
@@ -335,7 +397,7 @@ def plot_correlation_matrix(
     corr = frame.corr(method=method)
     mask = np.triu(np.ones_like(corr, dtype=bool), k=1)
 
-    fig, ax = plt.subplots(figsize=(7, 7))
+    fig, ax = plt.subplots(figsize=FIG_SQUARE)
     sns.heatmap(
         corr,
         mask=mask,
@@ -349,12 +411,12 @@ def plot_correlation_matrix(
         ax=ax,
         annot=annot,
         fmt=".2f",
-        annot_kws={"size": 5, "color": C_INK},
+        annot_kws={"size": FONT_SIZE_DENSE, "color": C_INK},
         cbar_kws={"shrink": 0.6, "label": f"{method.capitalize()} $\\rho$"},
     )
     ax.set_title(title or f"{method.capitalize()} correlation matrix")
-    plt.setp(ax.get_xticklabels(), rotation=90, fontsize=6)
-    plt.setp(ax.get_yticklabels(), rotation=0, fontsize=6)
+    plt.setp(ax.get_xticklabels(), rotation=90, fontsize=FONT_SIZE_DENSE)
+    plt.setp(ax.get_yticklabels(), rotation=0, fontsize=FONT_SIZE_DENSE)
 
     plt.tight_layout()
     save_figure(fig, filename, dir_output)
@@ -372,7 +434,7 @@ def plot_feature_vs_target(
     kind="scatter",
     n_bins=20,
     ncols=5,
-    panel_size=3.0,
+    panel_size=FIG_PANEL,
     target_label="AbnI",
     threshold=None,
     title="Features vs. AbnI",
@@ -415,15 +477,15 @@ def plot_feature_vs_target(
 
         if threshold is not None:
             ax.axhline(threshold, ls="--", lw=1.0, color=C_ROGUE)
-        ax.set_xlabel(col, fontsize=9)
-        ax.set_ylabel(target_label if k % ncols == 0 else "", fontsize=9)
+        ax.set_xlabel(col)
+        ax.set_ylabel(target_label if k % ncols == 0 else "")
         if k == 0:
-            ax.legend(loc="upper right", fontsize=6.5, markerscale=3, framealpha=0.9)
+            ax.legend(loc="upper right", markerscale=3, framealpha=0.9)
 
     for ax in axes[len(columns) :]:
         ax.axis("off")
 
-    fig.suptitle(title or f"Features vs. {target_label}", y=1.0, fontsize=12)
+    fig.suptitle(title or f"Features vs. {target_label}", y=1.0)
     plt.tight_layout()
     if dir_output is not None:
         save_figure(fig, filename, dir_output)
@@ -439,7 +501,7 @@ def plot_group_boxplots(
     group_names=("Background", "Rogue Waves"),
     whis=(1, 99),
     ncols=5,
-    panel_size=3.0,
+    panel_size=FIG_PANEL,
     title="Feature Distributions",
     dir_output=None,
     filename="group_boxplots",
@@ -460,7 +522,7 @@ def plot_group_boxplots(
             hue=group,
             order=list(group_names),
             hue_order=list(group_names),
-            palette=["lightgrey", "red"],
+            palette=[C_RAW, C_ROGUE],
             whis=whis,
             showfliers=False,
             linewidth=0.9,
@@ -468,10 +530,9 @@ def plot_group_boxplots(
             ax=ax,
             legend=False,
         )
-        ax.set_title(col, fontsize=10)
+        ax.set_title(col)
         ax.set_xlabel("")
         ax.set_ylabel("")
-        ax.tick_params(axis="x", labelsize=8)
 
     for ax in axes[len(columns) :]:
         ax.axis("off")
@@ -481,7 +542,6 @@ def plot_group_boxplots(
         or f"Feature distributions: {group_names[1]} vs. {group_names[0]} "
         f"(box = quartiles, whiskers = {whis[0]}th/{whis[1]}th percentile)",
         y=1.0,
-        fontsize=12,
     )
     plt.tight_layout()
     if dir_output is not None:
@@ -494,7 +554,7 @@ def plot_scree(
     explained_variance_ratio,
     n_show=None,
     title=None,
-    figsize=(6.5, 4),
+    figsize=FIG_SINGLE,
     dir_output=None,
     filename="scree",
 ):
@@ -528,7 +588,7 @@ def plot_embedding(
     axis_labels=("component 1", "component 2"),
     n_sample=50_000,
     seed=42,
-    figsize=(15, 6),
+    figsize=FIG_WIDE,
     dir_output=None,
     filename=None,
 ):
@@ -591,7 +651,7 @@ def plot_embedding(
     cbar = fig.colorbar(sc, ax=ax, ticks=np.arange(n_blocks))
     cbar.set_label("block of the record (early $\\rightarrow$ late)")
     if block_labels is not None:
-        cbar.ax.set_yticklabels(block_labels, fontsize=7)
+        cbar.ax.set_yticklabels(block_labels, fontsize=FONT_SIZE_ANNOT)
 
     plt.tight_layout()
     filename = filename or f"embedding_{method.lower()}"
@@ -612,7 +672,7 @@ def plot_cv_folds(
     threshold=None,
     event_on_rolling=False,
     raw_color="0.45",
-    figsize=(15, 4),
+    figsize=FIG_WIDE,
     title=None,
     dir_output=None,
     filename="cv_folds",
@@ -674,7 +734,6 @@ def plot_cv_folds(
         loc="upper center",
         bbox_to_anchor=(0.5, -0.25),
         ncol=len(handles),
-        fontsize=8,
         frameon=False,
     )
     plt.tight_layout()
@@ -693,7 +752,7 @@ def plot_predictions(
     textstr="",
     kind="hexbin",
     gridsize=60,
-    figsize=(4.5, 4.5),
+    figsize=FIG_SQUARE,
     dir_output=None,
     filename="predictions",
 ):
@@ -733,7 +792,7 @@ def plot_predictions(
             0.96,
             textstr,
             transform=ax.transAxes,
-            fontsize=8,
+            fontsize=FONT_SIZE_ANNOT,
             color=C_INK,
             va="top",
             bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="0.85", alpha=0.9),
@@ -759,7 +818,7 @@ def plot_coefficients(
     drop=("intercept",),
     title="Elastic Net Model Coefficients",
     ylabel="coefficient (standardised features)",
-    figsize=(8, 5),
+    figsize=FIG_WIDE,
     dir_output=None,
     filename="coefficients",
 ):
@@ -799,7 +858,7 @@ def plot_coefficients(
 def plot_shap_dependence(
     explanation,
     num_cols=5,
-    panel_size=3.2,
+    panel_size=FIG_PANEL,
     interaction_index="auto",
     share_y=True,
     dot_size=6,
@@ -844,9 +903,9 @@ def plot_shap_dependence(
             ax=axes[k],
             show=False,
         )
-        axes[k].set_title(f"{feature}   mean |SHAP| = {mean_shap[i]:.3f}", fontsize=9.5)
-        axes[k].set_xlabel(feature, fontsize=9)
-        axes[k].set_ylabel("SHAP value" if k % num_cols == 0 else "", fontsize=9)
+        axes[k].set_title(f"{feature}   mean |SHAP| = {mean_shap[i]:.3f}")
+        axes[k].set_xlabel(feature)
+        axes[k].set_ylabel("SHAP value" if k % num_cols == 0 else "")
 
     for ax in axes[len(features) :]:
         fig.delaxes(ax)
@@ -856,3 +915,291 @@ def plot_shap_dependence(
         save_figure(fig, filename, dir_output)
     plt.show()
     return fig, axes[: len(features)]
+
+
+############################################################
+##### Model Comparison Plots
+############################################################
+
+
+def score_predictions(y_true, y_pred):
+    """MSE, MAE, R2 and Spearman correlation for one set of predictions."""
+    return {
+        "MSE": mean_squared_error(y_true, y_pred),
+        "MAE": mean_absolute_error(y_true, y_pred),
+        "R2": r2_score(y_true, y_pred),
+        "SpearmanR": spearmanr(y_true, y_pred).correlation,
+    }
+
+
+def collect_model_runs(
+    dir_models,
+    column_target,
+    column_features,
+    models,
+    cv_schemes,
+    filename_model="model_and_data.pkl",
+):
+    """Load every trained model under dir_models and score it on the train and test sets.
+
+    dir_models  : directory holding one subdirectory per run, named "<tag>_<cv_tag>".
+    models      : {display name: directory tag}, e.g. {"XGBoost": "xgb"}.
+    cv_schemes  : {directory tag: display name}, e.g. {"grouped": "Grouped K-Fold"}.
+
+    Returns (runs, performances):
+      runs         {label: {"dir", "model", "train", "test", "predictions"}}, where
+                   "predictions" is {set name: (y_true, y_pred)} and feeds straight into
+                   plot_predictions_grid() and plot_rogue_recall().
+      performances long frame, one row per (run, set) and one column per metric.
+    """
+    # Imported inside the function: train_regression_model imports this module, so a
+    # module-level import would be circular.
+    from train_regression_model import load_data_and_model
+
+    runs, rows = {}, []
+    for model_name, tag in models.items():
+        for cv_tag, cv_name in cv_schemes.items():
+            label = f"{model_name} ({cv_name})"
+            run_dir = f"{dir_models}/{tag}_{cv_tag}"
+
+            model, _, _, X_train, y_train, X_test, y_test = load_data_and_model(
+                f"{run_dir}/{filename_model}",
+                column_target,
+                column_features,
+                dir_output=None,
+                output=False,
+            )
+
+            runs[label] = {
+                "dir": run_dir,
+                "model": model,
+                "train": (X_train, y_train),
+                "test": (X_test, y_test),
+                "predictions": {
+                    "Train": (y_train, model.predict(X_train)),
+                    "Test": (y_test, model.predict(X_test)),
+                },
+            }
+            rows += [
+                {
+                    "Model": model_name,
+                    "CV": cv_name,
+                    "Label": label,
+                    "Dataset": set_name,
+                    **score_predictions(*pair),
+                }
+                for set_name, pair in runs[label]["predictions"].items()
+            ]
+
+    return runs, pd.DataFrame(rows)
+
+
+def plot_model_comparison(
+    performances,
+    metrics=("MSE", "MAE", "R2", "SpearmanR"),
+    model_col="Model",
+    dataset_col="Dataset",
+    panel_size=FIG_PANEL,
+    title="Model Performance",
+    dir_output=None,
+    filename="model_comparison",
+):
+    """Grouped bars of each metric per model, split by training and test set.
+
+    performances: long frame with one row per (model, dataset) and one column per metric,
+    as returned by collect_model_runs(). Panels keep independent y-scales because the
+    metrics are not on a common scale; the zero line is drawn so that a negative R2 reads
+    correctly rather than as a short bar.
+    """
+    set_plotting_style()
+
+    metrics = [m for m in metrics if m in performances.columns]
+    models = list(dict.fromkeys(performances[model_col]))
+    datasets = list(dict.fromkeys(performances[dataset_col]))
+    colors = dict(zip(datasets, [C_ROLL, C_ROLL2, C_ROLL3]))
+
+    fig, axes = plt.subplots(
+        1, len(metrics), figsize=(panel_size * len(metrics), FIG_HEIGHT)
+    )
+    axes = np.atleast_1d(axes).ravel()
+
+    x = np.arange(len(models))
+    width = 0.8 / len(datasets)
+
+    for ax, metric in zip(axes, metrics):
+        for k, dataset in enumerate(datasets):
+            values = (
+                performances[performances[dataset_col] == dataset]
+                .set_index(model_col)
+                .reindex(models)[metric]
+                .to_numpy()
+            )
+            ax.bar(
+                x + (k - (len(datasets) - 1) / 2) * width,
+                values,
+                width=width,
+                color=colors[dataset],
+                edgecolor="white",
+                linewidth=0.4,
+                label=dataset,
+            )
+
+        ax.axhline(0, lw=1.0, color=C_INK_MUTED)
+        ax.set_xticks(x)
+        ax.set_xticklabels(models)
+        ax.set_title(metric)
+        ax.grid(axis="y", alpha=0.3)
+        ax.grid(axis="x", visible=False)
+        plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
+
+    axes[0].set_ylabel("performance")
+
+    fig.suptitle(title or "Model performance", y=1.0)
+    plt.tight_layout()
+    fig.legend(
+        *axes[0].get_legend_handles_labels(),
+        loc="lower center",
+        bbox_to_anchor=(0.5, -0.04),
+        ncol=len(datasets),
+        frameon=False,
+    )
+    if dir_output is not None:
+        save_figure(fig, filename, dir_output)
+    plt.show()
+    return fig, axes
+
+
+def plot_predictions_grid(
+    predictions,
+    threshold=None,
+    kind="hexbin",
+    gridsize=45,
+    panel_size=FIG_PANEL,
+    title="True vs. Predicted Values",
+    dir_output=None,
+    filename="predictions_grid",
+):
+    """plot_predictions() laid out as a grid: one column per run, one row per set.
+
+    predictions: {run label: {set name: (y_true, y_pred)}}, as returned by
+    collect_model_runs(). Every panel shares one pair of limits and an equal aspect, so
+    the diagonal is a true 45 degree line throughout and the range actually covered by
+    the predictions stays comparable between runs.
+    """
+    set_plotting_style()
+
+    labels = list(predictions)
+    sets = list(dict.fromkeys(s for runs in predictions.values() for s in runs))
+
+    series = [
+        np.ravel(a) for runs in predictions.values() for pair in runs.values() for a in pair
+    ]
+    lo = min(s.min() for s in series)
+    hi = max(s.max() for s in series)
+
+    fig, axes = plt.subplots(
+        len(sets),
+        len(labels),
+        figsize=(panel_size * len(labels) + 1.0, panel_size * len(sets)),
+        squeeze=False,
+        sharex=True,
+        sharey=True,
+    )
+
+    for j, label in enumerate(labels):
+        for i, set_name in enumerate(sets):
+            ax = axes[i][j]
+            y_true, y_pred = (np.ravel(a) for a in predictions[label][set_name])
+
+            if kind == "hexbin":
+                hb = ax.hexbin(
+                    y_true,
+                    y_pred,
+                    gridsize=gridsize,
+                    bins="log",
+                    cmap=CMAP_SEQUENTIAL,
+                    linewidths=0,
+                    extent=(lo, hi, lo, hi),
+                )
+            else:
+                ax.scatter(y_true, y_pred, s=2, color=C_RAW, alpha=0.3, rasterized=True)
+
+            ax.plot([lo, hi], [lo, hi], ls="--", lw=1.4, color=C_INK_MUTED)
+            if threshold is not None:
+                ax.axvline(threshold, ls=":", lw=1.2, color=C_ROGUE)
+
+            ax.set_xlim(lo, hi)
+            ax.set_ylim(lo, hi)
+            ax.set_aspect("equal")
+            ax.set_title(label.replace(" (", "\n(") if i == 0 else "")
+            ax.set_xlabel("true values" if i == len(sets) - 1 else "")
+            ax.set_ylabel(f"{set_name}\npredicted values" if j == 0 else "")
+
+    fig.suptitle(title or "True vs. predicted values", y=1.0)
+    plt.tight_layout()
+    if kind == "hexbin":
+        cbar = fig.colorbar(hb, ax=axes, shrink=0.6, label="count (log)")
+        cbar.ax.tick_params(labelsize=FONT_SIZE_ANNOT)
+    if dir_output is not None:
+        save_figure(fig, filename, dir_output)
+    plt.show()
+    return fig, axes
+
+
+def plot_rogue_recall(
+    predictions,
+    threshold,
+    figsize=FIG_SINGLE,
+    title=None,
+    dir_output=None,
+    filename="rogue_recall",
+):
+    """Share of the rows above `threshold` that the model also predicts above it.
+
+    predictions: {run label: {set name: (y_true, y_pred)}}, as for plot_predictions_grid().
+    R2 and the error metrics say nothing about the tail, so this is reported separately: a
+    model can score a positive R2 and still never predict a single rogue wave.
+    """
+    set_plotting_style()
+
+    table = pd.DataFrame(
+        {
+            label: {
+                set_name: (
+                    (np.ravel(y_pred)[np.ravel(y_true) >= threshold] >= threshold).mean()
+                    if (np.ravel(y_true) >= threshold).any()
+                    else np.nan
+                )
+                for set_name, (y_true, y_pred) in runs.items()
+            }
+            for label, runs in predictions.items()
+        }
+    ).T
+
+    fig, ax = plt.subplots(figsize=figsize)
+    sns.heatmap(
+        table,
+        cmap=CMAP_SEQUENTIAL,
+        vmin=0,
+        vmax=1,
+        linewidths=0.5,
+        linecolor="white",
+        ax=ax,
+        annot=True,
+        fmt=".2f",
+        annot_kws={"size": FONT_SIZE_ANNOT, "color": C_INK},
+        cbar_kws={"shrink": 0.6, "label": "share recovered"},
+    )
+
+    ax.set_title(title or f"Rows with AbnI $\\geq$ {threshold} also predicted above it")
+    ax.set_xlabel("")
+    ax.set_ylabel("")
+    ax.grid(visible=False)
+    plt.setp(ax.get_xticklabels(), rotation=0)
+    plt.setp(ax.get_yticklabels(), rotation=0, fontsize=FONT_SIZE_ANNOT)
+
+    plt.tight_layout()
+    if dir_output is not None:
+        save_figure(fig, filename, dir_output)
+    plt.show()
+    return fig, ax
