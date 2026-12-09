@@ -22,11 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Only needed for 05_ffnn_regression.ipynb and scripts/train_ffnn.py.
-ffnn = [
-    "tensorflow>=2.16",
-    "scikeras>=0.13",
-]
+
 
 [dependency-groups]
 # Installed by default with `uv sync`; drop with `--no-dev` on a headless cluster.

@@ -1,15 +1,28 @@
-# Prediction and Explanation of Rogue Waves
+# Prediction of Rogue Waves
 
-Rogue waves are exceptionally large, unexpected ocean waves, i.e. waves that exceed twice the significant wave height of the sea state around them. They rise with almost no warning, and they are a genuine hazard to shipping and offshore operations. This repository analyses a continuous radar record of roughly one million individual waves measured at
-the K14 gas platform in the southern North Sea, and asks how far the sea state of the preceding half hour says anything about the largest wave in the following ten minutes.
+Rogue waves are exceptionally large, unexpected ocean waves — waves that exceed twice the significant wave height of the sea state around them. They rise with almost no warning, and they are a genuine hazard to shipping and offshore operations. This repository analyses radar measurements from the K14 gas platform in the southern North Sea and asks how far the sea state of the preceding half hour says anything about the largest wave that follows.
 
-The work has three parts:
+## Datasets
 
-- **Exploration.** How the sea state evolves along the record, when rogue waves cluster, how strongly consecutive waves depend on one another, and what that dependence implies for honest validation.
-- **Modelling.** Several regression models — ElasticNet, SVM, random forest, XGBoost and a feed-forward neural network — trained on 17 metocean features describing waves, spectra and weather.
-- **Explanation.** SHAP attributions, to see which oceanographic conditions actually drive the predictions and how stable those explanations are.
+Two records are analysed, with the same target — the abnormality index AbnI = H_max / H_s, where a value of 2.0 or more marks a rogue wave — but very different sampling.
 
-The analysis lives in `notebooks/`, meant to be run in numerical order starting with `00_data_processing.ipynb`, which also downloads the dataset. Shared plotting and modelling helpers are in `scripts/`.
+**`abin_wave_wind_2012.csv`** — December 2012, roughly 1.05 million individual waves, 17 metocean predictors covering waves, spectra, wind and pressure. The target is AbnI over the ten minutes following each wave, and the rows come from a sliding window, so neighbouring rows describe almost the same piece of ocean.
+
+**`abin_wave_2011_2016.csv`** — October 2011 to December 2016, 49,768 slots, 19 wave and spectral predictors. Each slot pairs a fixed 30-minute predictor window with a target window holding exactly the next 100 waves, and the slots are spaced 45 minutes apart without overlap. Meteorological variables are not yet available for this period, so the predictors are wave-derived only.
+
+The second record exists because the first one overlaps: in the 2012 matrix the target autocorrelation is 0.99 between neighbouring rows, which inflates any apparent signal and makes an honest train/test split difficult. The 2011–2016 sampling removes the overlap.
+
+Constants that differ between the two datasets carry a suffix in `constants.py` (`_2012` or `_2011_2016`), and each notebook and training run selects one through a single `SUFFIX` string.
+
+## Scope
+
+The current goal is deliberately modest: **explore both records, and establish whether baseline models can predict AbnI at all.**
+
+- **Exploration.** How the sea state evolves along the record, how strongly consecutive rows depend on one another, whether rogue waves cluster, and what that dependence implies for honest validation. This drives the choice of chronological, purged train/test splits.
+- **Baseline modelling.** Elastic Net, random forest and XGBoost regression, each trained under both grouped k-fold and forward-chaining time-series cross-validation, and evaluated on a held-out chronological block.
+
+The question at this stage is whether there is a learnable signal, not which model wins. Feature attribution and more elaborate models only become worth the effort once a baseline clears a climatology benchmark.
+
 
 ## Installation
 
@@ -37,61 +50,23 @@ Launch JupyterLab:
 uv run jupyter lab
 ```
 
-or run a script directly:
-
-```bash
-uv run python scripts/train_model.py --help
-```
-
 `uv run` uses the project environment automatically, so the `.venv` never has to be activated by hand.
 
-### Optional components
+## Training
 
-The neural-network notebook needs TensorFlow, which is an opt-in extra:
+Training is driven from the command line, with `--suffix` selecting the dataset:
 
 ```bash
-uv sync --extra ffnn
+uv run python scripts/train_regression_model.py --model_type lm --cv_type grouped --suffix _2011_2016 --n_jobs 8
 ```
 
-The SVM model uses [ThunderSVM](https://thundersvm.readthedocs.io/), which has no wheels on PyPI and must be built from source following its own documentation. Example build commands are provided for both Linux (CUDA) and macOS (CPU/OpenMP):
+`--model_type` is one of `lm`, `rf` or `xgb`; `--cv_type` is `grouped` or `time_series`. Results land in `results/<dataset>/<model_type>_<cv_type>/`, which is where the evaluation sections of the notebooks read them from. The `scripts/train_*_regressor.sh` files run the same commands under SLURM.
 
-```
-conda activate rogue_wave
-
-git clone https://github.com/Xtra-Computing/thundersvm.git
-
-cd thundersvm
-mkdir build && cd build
-
-# Linux + CUDA 12.6
-cmake \
-  -DCUDA_TOOLKIT_ROOT_DIR=/usr/local/cuda-12.6 \
-  ..
-make -j
-
-# macOS (CPU-only)
-cmake \
-  -DUSE_CUDA=OFF \
-  -DEigen3_DIR=/opt/homebrew/share/eigen3/cmake \
-  -DOpenMP_C_FLAGS="-Xpreprocessor -fopenmp -I/opt/homebrew/opt/libomp/include" \
-  -DOpenMP_C_LIB_NAMES=omp \
-  -DOpenMP_CXX_FLAGS="-Xpreprocessor -fopenmp -I/opt/homebrew/opt/libomp/include" \
-  -DOpenMP_CXX_LIB_NAMES=omp \
-  -DOpenMP_omp_LIBRARY=/opt/homebrew/opt/libomp/lib/libomp.dylib \
-  ..
-make -j
-
-cd ../python
-pip install .
-```
-
-> **Note.** When building locally on macOS we lowered `cmake_minimum_required` to `3.5` and commented the call to `sum_kernel_values_instant` inside `thundersvm/src/thundersvm/model/svmmodel.cpp` to avoid a compilation issue with OpenMP.
-
-### Notes
+## Notes
 
 - `uv.lock` is resolved for Apple Silicon macOS and Linux x86_64. Other platforms need a fresh `uv lock`.
 - `uv sync` removes anything not in the lock file. Use `uv sync --inexact` to keep packages you have installed alongside the project.
-- `requirements.txt` lists the same direct dependencies for environments without uv (`pip install -r requirements.txt`), unpinned. `uv.lock` holds the exact versions.
+- `requires-python` is pinned to `>=3.13,<3.14`: numba, pulled in by umap-learn, shap and fgclustering, has no Python 3.14 wheels.
 
 ## License
 
