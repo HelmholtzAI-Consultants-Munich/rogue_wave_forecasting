@@ -39,8 +39,13 @@ COLUMN_TARGET_2011_2016 = "target_abnormality_index"  # Abnormality Index (AbnI)
 COLUMN_TIME_2011_2016 = "predictor_start"  # start of the 30-minute predictor window
 # ---
 
-ROGUE_WAVE_THRESHOLD = 2.0  # rogue-wave definition, Haver & Andersen (2000)
+ROGUE_WAVE_THRESHOLD = 2.0  # rogue-wave definition, Haver & Andersen (2000); class 1 for classification
 WAVE_CUTOFF = 2.7  # cutoff for AbnI, used to filter out physically non-meaningful waves
+
+CLASS_THRESHOLD_LOW = 1.5  # lower cut-off for classification
+COLUMN_LABEL = "label"  # binary target written by the classification script
+
+NEARMISS_VERSION = 1  # NearMiss variant used by --undersampling nearmiss.
 
 # --- dataset December 2012
 # The 17 metocean features used for modelling
@@ -154,5 +159,39 @@ HYPERPARAMETER_GRID_XGB = {
     "gamma": [0.0, 0.5],  # Minimum gain required for a split
     "reg_alpha": [0.01, 0.50, 1.0],  # L1 regularisation on leaf weights
     "reg_lambda": [5.0],  # L2 regularisation on leaf weights
+    "tree_method": ["hist"],  # Histogram-based tree construction
+}
+
+
+############################################
+# Classification
+############################################
+
+HYPERPARAMETER_GRID_CLF_LM = {
+    "C": np.logspace(-4, 2, 7),  # Inverse regularisation strength
+    "penalty": ["l1", "l2"],  # Sparse or dense coefficients
+    "solver": ["saga"],  # The solver that supports both penalties
+    "class_weight": [None, "balanced"],  # Re-weight the rare class in the loss
+    "max_iter": [5_000],  # Enough iterations for saga to converge
+}
+
+HYPERPARAMETER_GRID_CLF_RF = {
+    "n_estimators": [250],  # Number of trees
+    "max_depth": [10, 20, None],  # Maximum depth of each tree
+    "max_features": ["sqrt", 0.5],  # Features considered at each split
+    "min_samples_leaf": [5, 20, 50],  # Minimum observations in a leaf
+    "class_weight": [None, "balanced_subsample"],  # Re-weight the rare class per tree
+    "criterion": ["gini"],  # Split quality
+}
+
+HYPERPARAMETER_GRID_CLF_XGB = {
+    "n_estimators": [200, 500],  # Number of boosting trees
+    "learning_rate": [0.05, 0.10],  # Contribution of each new tree
+    "max_depth": [3, 6],  # Maximum interaction depth of each tree
+    "min_child_weight": [1, 20],  # Minimum Hessian weight in a child
+    "subsample": [0.75],  # Fraction of rows used per tree
+    "colsample_bytree": [0.8],  # Fraction of features used per tree
+    "reg_lambda": [1.0, 5.0],  # L2 regularisation on leaf weights
+    "scale_pos_weight": [1.0, 10.0],  # Re-weight the rare class in the gradient
     "tree_method": ["hist"],  # Histogram-based tree construction
 }
