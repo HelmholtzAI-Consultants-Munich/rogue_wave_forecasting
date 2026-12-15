@@ -308,7 +308,7 @@ def main():
     model_type, cv_type, n_jobs, suffix = argument_parser()
 
     dataset = getattr(const, f"DATASET{suffix}")
-    dir_output = f"{const.DIR_RESULTS}/{dataset}/{model_type}_{cv_type}"
+    dir_output = f"{const.DIR_RESULTS}/{dataset}/reg_{model_type}_{cv_type}"
     os.makedirs(dir_output, exist_ok=True)
 
     train(

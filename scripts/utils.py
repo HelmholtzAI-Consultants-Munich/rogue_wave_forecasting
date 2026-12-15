@@ -3,6 +3,7 @@
 ############################################################
 
 import os
+import pickle
 
 import shap
 import matplotlib.pyplot as plt
@@ -15,6 +16,14 @@ from matplotlib.patches import Patch
 
 from scipy.stats import spearmanr
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import (
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    roc_auc_score,
+    roc_curve,
+)
 
 ############################################################
 ##### Plotting Style
@@ -922,7 +931,7 @@ def plot_shap_dependence(
 ############################################################
 
 
-def score_predictions(y_true, y_pred):
+def score_regression(y_true, y_pred):
     """MSE, MAE, R2 and Spearman correlation for one set of predictions."""
     return {
         "MSE": mean_squared_error(y_true, y_pred),
@@ -932,7 +941,7 @@ def score_predictions(y_true, y_pred):
     }
 
 
-def collect_model_runs(
+def collect_regression_runs(
     dir_models,
     column_target,
     column_features,
@@ -940,9 +949,11 @@ def collect_model_runs(
     cv_schemes,
     filename_model="model_and_data.pkl",
 ):
-    """Load every trained model under dir_models and score it on the train and test sets.
+    """Load every trained regressor under dir_models and score it on train and test.
 
-    dir_models  : directory holding one subdirectory per run, named "<tag>_<cv_tag>".
+    Run directories are named "reg_<model tag>_<cv tag>", matching the layout written
+    by scripts/train_regression_model.py.
+
     models      : {display name: directory tag}, e.g. {"XGBoost": "xgb"}.
     cv_schemes  : {directory tag: display name}, e.g. {"grouped": "Grouped K-Fold"}.
 
@@ -960,7 +971,7 @@ def collect_model_runs(
     for model_name, tag in models.items():
         for cv_tag, cv_name in cv_schemes.items():
             label = f"{model_name} ({cv_name})"
-            run_dir = f"{dir_models}/{tag}_{cv_tag}"
+            run_dir = f"{dir_models}/reg_{tag}_{cv_tag}"
 
             model, _, _, X_train, y_train, X_test, y_test = load_data_and_model(
                 f"{run_dir}/{filename_model}",
@@ -986,7 +997,7 @@ def collect_model_runs(
                     "CV": cv_name,
                     "Label": label,
                     "Dataset": set_name,
-                    **score_predictions(*pair),
+                    **score_regression(*pair),
                 }
                 for set_name, pair in runs[label]["predictions"].items()
             ]
@@ -994,7 +1005,7 @@ def collect_model_runs(
     return runs, pd.DataFrame(rows)
 
 
-def plot_model_comparison(
+def plot_regression_comparison(
     performances,
     metrics=("MSE", "MAE", "R2", "SpearmanR"),
     model_col="Model",
@@ -1002,12 +1013,12 @@ def plot_model_comparison(
     panel_size=FIG_PANEL,
     title="Model Performance",
     dir_output=None,
-    filename="model_comparison",
+    filename="regression_comparison",
 ):
     """Grouped bars of each metric per model, split by training and test set.
 
     performances: long frame with one row per (model, dataset) and one column per metric,
-    as returned by collect_model_runs(). Panels keep independent y-scales because the
+    as returned by collect_regression_runs(). Panels keep independent y-scales because the
     metrics are not on a common scale; the zero line is drawn so that a negative R2 reads
     correctly rather than as a short bar.
     """
@@ -1082,7 +1093,7 @@ def plot_predictions_grid(
     """plot_predictions() laid out as a grid: one column per run, one row per set.
 
     predictions: {run label: {set name: (y_true, y_pred)}}, as returned by
-    collect_model_runs(). Every panel shares one pair of limits and an equal aspect, so
+    collect_regression_runs(). Every panel shares one pair of limits and an equal aspect, so
     the diagonal is a true 45 degree line throughout and the range actually covered by
     the predictions stays comparable between runs.
     """
@@ -1203,3 +1214,336 @@ def plot_rogue_recall(
         save_figure(fig, filename, dir_output)
     plt.show()
     return fig, ax
+
+
+############################################################
+##### Classification Evaluation
+############################################################
+
+
+def score_classification(y_true, y_pred, y_score):
+    """Balanced accuracy, F1 and ROC AUC for one set of binary predictions.
+
+    ROC AUC is undefined when y_true holds a single class, so it is returned as NaN in
+    that case rather than raising.
+    """
+    return {
+        "BalancedAccuracy": balanced_accuracy_score(y_true, y_pred),
+        "F1": f1_score(y_true, y_pred, zero_division=0),
+        "ROC_AUC": (
+            roc_auc_score(y_true, y_score) if len(np.unique(y_true)) > 1 else np.nan
+        ),
+    }
+
+
+def collect_classification_runs(
+    dir_models,
+    column_features,
+    column_label,
+    models,
+    cv_schemes,
+    binarizations,
+    undersamplings,
+    filename_model="model_and_data.pkl",
+):
+    """Load every trained classifier under dir_models and score it on train and test.
+
+    Run directories are named "clf_<model tag>_<cv tag>_<binarization>_<undersampling>",
+    matching the layout written by scripts/train_classification_model.py.
+
+    models, cv_schemes, binarizations, undersamplings
+        {directory tag: display name}, except models which is {display name: tag} to
+        match collect_regression_runs().
+
+    Returns (runs, performances):
+      runs         {label: {"dir", "model", "Model", "CV", "Binarization",
+                   "Undersampling", "predictions"}}, where "predictions" is
+                   {set name: (y_true, y_pred, y_score)}.
+      performances long frame, one row per (run, set), with the partition size and the
+                   metrics from score_classification().
+
+    The positive class is AbnI >= ROGUE_WAVE_THRESHOLD throughout. Note that the
+    "double" binarization drops the middle band from the TEST partition as well, so its
+    runs are scored on a smaller and differently balanced sample than "single".
+    Balanced accuracy and ROC AUC are insensitive to that difference; F1 is not.
+    """
+    runs, rows = {}, []
+
+    for model_name, model_tag in models.items():
+        for cv_tag, cv_name in cv_schemes.items():
+            for bin_tag, bin_name in binarizations.items():
+                for us_tag, us_name in undersamplings.items():
+                    run_dir = f"{dir_models}/clf_{model_tag}_{cv_tag}_{bin_tag}_{us_tag}"
+                    with open(f"{run_dir}/{filename_model}", "rb") as handle:
+                        data_train, data_test, model = pickle.load(handle)
+
+                    predictions = {}
+                    for set_name, frame in (("Train", data_train), ("Test", data_test)):
+                        X = frame[column_features]
+                        predictions[set_name] = (
+                            frame[column_label].to_numpy(),
+                            model.predict(X),
+                            model.predict_proba(X)[:, 1],
+                        )
+
+                    label = f"{model_name} | {bin_name} | {us_name} ({cv_name})"
+                    runs[label] = {
+                        "dir": run_dir,
+                        "model": model,
+                        "Model": model_name,
+                        "CV": cv_name,
+                        "Binarization": bin_name,
+                        "Undersampling": us_name,
+                        "predictions": predictions,
+                    }
+                    rows += [
+                        {
+                            "Model": model_name,
+                            "CV": cv_name,
+                            "Binarization": bin_name,
+                            "Undersampling": us_name,
+                            "Dataset": set_name,
+                            "NSamples": len(triple[0]),
+                            "NRogue": int(np.sum(triple[0])),
+                            **score_classification(*triple),
+                        }
+                        for set_name, triple in predictions.items()
+                    ]
+
+    return runs, pd.DataFrame(rows)
+
+
+def plot_classification_comparison(
+    performances,
+    metrics=("BalancedAccuracy", "F1"),
+    row_cols=("Model", "Binarization"),
+    col_col="Undersampling",
+    panel_size=FIG_PANEL,
+    title="Classification performance",
+    dir_output=None,
+    filename="classification_comparison",
+):
+    """One annotated heatmap per metric, over every (row_cols x col_col) combination.
+
+    Both metrics run from 0 upwards with higher being better, so a single sequential
+    ramp carries the comparison and each panel scales to its own range.
+
+    performances is the long frame from collect_classification_runs(), already filtered
+    to a single Dataset (and usually a single CV scheme) by the caller.
+    """
+    set_plotting_style()
+
+    metrics = [m for m in metrics if m in performances.columns]
+    row_cols = list(row_cols)
+
+    fig, axes = plt.subplots(
+        1,
+        len(metrics),
+        figsize=(panel_size * 1.6 * len(metrics), FIG_HEIGHT),
+        squeeze=False,
+    )
+    axes = axes.ravel()
+
+    for ax, metric in zip(axes, metrics):
+        table = performances.pivot_table(
+            index=row_cols, columns=col_col, values=metric, sort=False
+        )
+        values = table.to_numpy(dtype=float)
+        mesh = ax.imshow(values, cmap=CMAP_SEQUENTIAL, aspect="auto")
+
+        for i in range(values.shape[0]):
+            for j in range(values.shape[1]):
+                # White text only on the dark end of the ramp, so every annotation keeps
+                # contrast against the cell it sits on.
+                rgba = mesh.cmap(mesh.norm(values[i, j]))
+                luminance = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+                ax.text(
+                    j,
+                    i,
+                    f"{values[i, j]:.3f}",
+                    ha="center",
+                    va="center",
+                    fontsize=FONT_SIZE_ANNOT,
+                    color="white" if luminance < 0.55 else C_INK,
+                )
+
+        ax.set_xticks(range(table.shape[1]))
+        ax.set_xticklabels(table.columns, rotation=45, ha="right")
+        ax.set_yticks(range(table.shape[0]))
+        ax.set_yticklabels(
+            [" | ".join(idx) for idx in table.index], fontsize=FONT_SIZE_ANNOT
+        )
+        ax.set_title(metric)
+        ax.grid(False)
+
+    for ax in axes[1:]:
+        ax.set_yticklabels([])
+
+    fig.suptitle(title, y=1.02)
+    plt.tight_layout()
+    if dir_output is not None:
+        save_figure(fig, filename, dir_output)
+    plt.show()
+    return fig, axes
+
+
+def plot_confusion_matrices(
+    runs,
+    dataset="Test",
+    panel_size=FIG_PANEL,
+    title=None,
+    dir_output=None,
+    filename="confusion_matrices",
+):
+    """Grid of confusion matrices, one row per (binarization, undersampling) pair.
+
+    Each cell reads "<count> of <true-class total>", so the imbalance stays visible:
+    a classifier that never predicts the positive class shows "0 of 113" rather than a
+    percentage that has to be converted back. Shading uses the row-normalised rate,
+    because raw counts differ by two orders of magnitude between the classes.
+
+    runs is the dict from collect_classification_runs(), filtered by the caller to the
+    CV scheme of interest.
+    """
+    set_plotting_style()
+
+    rows = list(dict.fromkeys(
+        (run["Binarization"], run["Undersampling"]) for run in runs.values()
+    ))
+    cols = list(dict.fromkeys(run["Model"] for run in runs.values()))
+    lookup = {
+        ((run["Binarization"], run["Undersampling"]), run["Model"]): run
+        for run in runs.values()
+    }
+
+    fig, axes = plt.subplots(
+        len(rows),
+        len(cols),
+        figsize=(panel_size * len(cols), panel_size * len(rows)),
+        squeeze=False,
+    )
+
+    for i, row in enumerate(rows):
+        for j, col in enumerate(cols):
+            ax = axes[i][j]
+            y_true, y_pred, _ = lookup[(row, col)]["predictions"][dataset]
+            counts = confusion_matrix(y_true, y_pred, labels=[0, 1])
+            totals = counts.sum(axis=1, keepdims=True)
+            rates = counts / totals
+
+            ax.imshow(rates, cmap=CMAP_SEQUENTIAL, vmin=0, vmax=1)
+            for a in range(2):
+                for b in range(2):
+                    ax.text(
+                        b, a, f"{counts[a, b]:,}\nof {totals[a, 0]:,}",
+                        ha="center", va="center", fontsize=FONT_SIZE_ANNOT,
+                        color="white" if rates[a, b] > 0.55 else C_INK,
+                    )
+
+            ax.set_xticks([0, 1])
+            ax.set_xticklabels(["pred 0", "pred 1"], fontsize=FONT_SIZE_ANNOT)
+            ax.set_yticks([0, 1])
+            ax.set_yticklabels(["true 0", "true 1"], fontsize=FONT_SIZE_ANNOT)
+            ax.grid(False)
+
+            if i == 0:
+                ax.set_title(col)
+            if j == 0:
+                ax.set_ylabel(" | ".join(row), fontsize=FONT_SIZE_ANNOT)
+
+    fig.suptitle(title or f"Confusion matrices - {dataset} set", y=1.0)
+    plt.tight_layout()
+    if dir_output is not None:
+        save_figure(fig, filename, dir_output)
+    plt.show()
+    return fig, axes
+
+
+def plot_roc_pr_curves(
+    runs,
+    dataset="Test",
+    panel_size=FIG_PANEL,
+    title="ROC and precision-recall curves",
+    dir_output=None,
+    filename="roc_pr_curves",
+):
+    """ROC and precision-recall curves for every run, on two shared panels.
+
+    The runs differ along two crossed factors, so colour encodes the model and the dash
+    pattern the undersampler. The legend sits outside the axes because these curves run
+    close to their chance lines and would otherwise be covered.
+
+    The ROC chance line is the diagonal; the precision-recall chance line is the
+    positive-class prevalence, drawn once per distinct prevalence in `runs`.
+    """
+    set_plotting_style()
+
+    # Extra width over two panels: the right-hand strip is reserved for the legend
+    # below, so that it never sits on top of the curves.
+    fig, axes = plt.subplots(1, 2, figsize=(panel_size * 3.4, FIG_HEIGHT))
+
+    palette = [C_ROLL, C_ROLL2, C_ROLL3, C_ROGUE]
+    dashes = [(None, None), (4, 1.5), (1, 1.5), (5, 1.5, 1, 1.5)]
+    color_of = {
+        name: palette[i % len(palette)]
+        for i, name in enumerate(dict.fromkeys(r["Model"] for r in runs.values()))
+    }
+    dash_of = {
+        name: dashes[i % len(dashes)]
+        for i, name in enumerate(dict.fromkeys(r["Undersampling"] for r in runs.values()))
+    }
+
+    prevalences = set()
+    for run in runs.values():
+        y_true, _, y_score = run["predictions"][dataset]
+        color = color_of[run["Model"]]
+        dash = dash_of[run["Undersampling"]]
+        name = f"{run['Model']} / {run['Undersampling']}"
+        prevalences.add(round(float(np.mean(y_true)), 4))
+
+        fpr, tpr, _ = roc_curve(y_true, y_score)
+        line, = axes[0].plot(fpr, tpr, color=color, lw=1.2, label=name)
+        line.set_dashes(dash)
+
+        # No label: the shared legend is built from the ROC panel's handles, and the
+        # two panels use the same colour and dash for a given run.
+        precision, recall, _ = precision_recall_curve(y_true, y_score)
+        line, = axes[1].plot(recall, precision, color=color, lw=1.2)
+        line.set_dashes(dash)
+
+    axes[0].plot([0, 1], [0, 1], ls="--", lw=1.0, color=C_INK_MUTED, label="chance")
+    axes[0].set_xlabel("false positive rate")
+    axes[0].set_ylabel("true positive rate")
+    axes[0].set_title("ROC (AUC)")
+
+    for prevalence in sorted(prevalences):
+        axes[1].axhline(prevalence, ls="--", lw=1.0, color=C_INK_MUTED)
+        axes[1].annotate(
+            f"chance {prevalence:.3f}",
+            xy=(1.0, prevalence), xytext=(-2, 2), textcoords="offset points",
+            ha="right", va="bottom", fontsize=FONT_SIZE_ANNOT, color=C_INK_MUTED,
+        )
+    axes[1].set_xlabel("recall")
+    axes[1].set_ylabel("precision")
+    axes[1].set_title("Precision-recall (average precision)")
+
+    # Each legend goes below its own panel. Anchoring them to the right instead would
+    # put the left panel's legend on top of the right panel.
+    fig.suptitle(f"{title} - {dataset} set", y=1.02)
+
+    # One shared legend: both panels draw the same runs with the same colour and dash,
+    # so a second copy would only repeat it. It goes in the reserved strip rather than
+    # outside the figure, which would be clipped when the notebook renders inline.
+    # Per-curve AUC and average precision are in the performance summary table.
+    plt.tight_layout(rect=(0, 0, 0.72, 1))
+    fig.legend(
+        *axes[0].get_legend_handles_labels(),
+        loc="center left",
+        bbox_to_anchor=(0.73, 0.5),
+        fontsize=FONT_SIZE_ANNOT,
+        title="model / undersampler",
+    )
+    if dir_output is not None:
+        save_figure(fig, filename, dir_output)
+    plt.show()
+    return fig, axes
